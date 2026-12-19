@@ -458,6 +458,30 @@
       }
     }
 
+    function extractValidUrlsFromHtml(html) {
+      if (!html) return [];
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const anchors = doc.querySelectorAll('a[href]');
+      const seen = new Set();
+      const result = [];
+      for (const a of anchors) {
+        const rawHref = (a.getAttribute('href') || '').trim();
+        if (!rawHref) continue;
+        try {
+          const parsed = new URL(rawHref);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+          const href = parsed.href;
+          if (!seen.has(href)) {
+            seen.add(href);
+            result.push(href);
+          }
+        } catch (e) {
+          // Ignore invalid URLs
+        }
+      }
+      return result;
+    }
+
     function setupPasteControls() {
       const pasteSection = document.getElementById('paste-section');
       const pasteDetails = document.getElementById('paste-toggle-details');
@@ -467,9 +491,41 @@
       const pasteStatus = document.getElementById('paste-status');
       const errBox = document.getElementById('error-container');
 
+      pasteInput.addEventListener('paste', function(e) {
+        if (!e.clipboardData) return;
+        const html = e.clipboardData.getData('text/html');
+        const plain = e.clipboardData.getData('text/plain');
+        const htmlUrls = extractValidUrlsFromHtml(html);
+        if (htmlUrls.length === 0) return;
+
+        const plainUrls = extractValidUrls(plain).map(function(it) { return it[1]; });
+        const mergedSet = new Set(htmlUrls.concat(plainUrls));
+        const plainSet = new Set(plainUrls);
+        const hasHiddenLink = htmlUrls.some(function(u) { return !plainSet.has(u); });
+        if (!hasHiddenLink) return;
+
+        e.preventDefault();
+        const inserted = Array.from(mergedSet).join('\n');
+        const current = pasteInput.value;
+        const start = pasteInput.selectionStart;
+        const end = pasteInput.selectionEnd;
+        if (typeof start === 'number' && typeof end === 'number') {
+          const before = current.slice(0, start);
+          const after = current.slice(end);
+          const prefix = before && !before.endsWith('\n') ? '\n' : '';
+          const suffix = after && !after.startsWith('\n') ? '\n' : '';
+          pasteInput.value = before + prefix + inserted + suffix + after;
+        } else {
+          pasteInput.value = current ? current + '\n' + inserted : inserted;
+        }
+        pasteStatus.style.color = '#30d158';
+        pasteStatus.textContent = 'ハイパーリンクから ' + mergedSet.size + ' 件のURLを抽出しました';
+      });
+
       buildListBtn.addEventListener('click', function() {
         const items = extractValidUrls(pasteInput.value);
         if (items.length === 0) {
+          pasteStatus.style.color = '';
           pasteStatus.textContent = '有効な http/https URL がありません';
           return;
         }
