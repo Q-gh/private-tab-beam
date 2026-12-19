@@ -63,9 +63,25 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
       margin-top: 8px;
       font-size: 0.9rem;
       color: var(--text-muted);
+    }
+
+    .meta-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .header-status {
+      margin-top: 8px;
+      font-size: 0.8rem;
+      color: #ffd60a;
+      display: none;
     }
 
     .btn {
@@ -239,8 +255,12 @@
     </h1>
     <div class="meta-bar">
       <span id="tab-count"></span>
-      <button id="copy-all-btn" class="btn btn-secondary" type="button">全URLをコピー</button>
+      <div class="meta-actions">
+        <button id="open-all-btn" class="btn" type="button" style="display: none;">すべて開く</button>
+        <button id="copy-all-btn" class="btn btn-secondary" type="button">全URLをコピー</button>
+      </div>
     </div>
+    <div id="header-status" class="header-status"></div>
   </header>
 
   <main>
@@ -369,10 +389,14 @@
       const listElem = document.getElementById('tab-list');
       const emptyElem = document.getElementById('empty-state');
       const copyBtn = document.getElementById('copy-all-btn');
+      const openAllBtn = document.getElementById('open-all-btn');
+      const headerStatus = document.getElementById('header-status');
 
       currentValidItems = validItems.slice();
       listElem.textContent = '';
       headerElem.style.display = 'block';
+      headerStatus.textContent = '';
+      headerStatus.style.display = 'none';
 
       if (total > 1) {
         badgeElem.textContent = idx + ' / ' + total;
@@ -383,6 +407,7 @@
 
       countElem.textContent = validItems.length + ' 件のタブ';
       copyBtn.style.display = validItems.length > 0 ? 'inline-flex' : 'none';
+      openAllBtn.style.display = validItems.length > 0 ? 'inline-flex' : 'none';
 
       if (validItems.length === 0) {
         emptyElem.style.display = 'block';
@@ -463,6 +488,48 @@
 
     async function init() {
       const copyBtn = document.getElementById('copy-all-btn');
+      const openAllBtn = document.getElementById('open-all-btn');
+      const headerStatus = document.getElementById('header-status');
+
+      openAllBtn.addEventListener('click', function() {
+        if (currentValidItems.length === 0) return;
+        const rows = document.querySelectorAll('#tab-list li.tab-item');
+        let openedCount = 0;
+        let blockedCount = 0;
+
+        for (let i = 0; i < currentValidItems.length; i++) {
+          const url = currentValidItems[i][1];
+          let win = null;
+          try {
+            // Note: noopener forces window.open() to return null per HTML spec, so we detach opener manually.
+            // Referrer is already suppressed via <meta name="referrer" content="no-referrer">.
+            win = window.open(url, '_blank');
+          } catch (e) {
+            win = null;
+          }
+          if (win) {
+            try {
+              win.opener = null;
+            } catch (e) {
+              // Ignore cross-origin opener assignment restriction
+            }
+            openedCount++;
+            if (rows[i]) {
+              rows[i].classList.add('visited');
+            }
+          } else {
+            blockedCount++;
+          }
+        }
+
+        if (blockedCount > 0) {
+          headerStatus.textContent = openedCount + ' 件を開きました（' + blockedCount + ' 件がブロックされました）。iOS Safariではポップアップブロックが働く場合があります。許可するか、各リンクを個別にタップしてください。';
+        } else {
+          headerStatus.textContent = openedCount + ' 件すべてにオープン指示を送りました。';
+        }
+        headerStatus.style.display = 'block';
+      });
+
       copyBtn.addEventListener('click', async function() {
         const textToCopy = currentValidItems.map(function(it) { return it[1]; }).join('\n');
         if (!textToCopy) return;
@@ -488,6 +555,7 @@
         headerElem.style.display = 'block';
         countElem.textContent = 'URLリスト貼り付けモード';
         copyBtn.style.display = 'none';
+        openAllBtn.style.display = 'none';
         pasteSection.style.display = 'block';
         return;
       }
