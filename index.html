@@ -167,6 +167,63 @@
       color: var(--text-muted);
       font-size: 0.95rem;
     }
+
+    .paste-section {
+      background-color: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 16px;
+    }
+
+    .paste-hint {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+
+    #paste-input {
+      width: 100%;
+      min-height: 110px;
+      resize: vertical;
+      background-color: var(--bg-color);
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      color: var(--text-main);
+      padding: 10px;
+      font-size: 0.85rem;
+      font-family: inherit;
+      line-height: 1.45;
+      margin-bottom: 10px;
+    }
+
+    #paste-input:focus {
+      outline: 1px solid var(--accent);
+    }
+
+    .paste-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .paste-status {
+      font-size: 0.82rem;
+      color: var(--error-color);
+    }
+
+    .paste-toggle-details {
+      margin-top: 16px;
+      color: var(--text-muted);
+      font-size: 0.85rem;
+    }
+
+    .paste-toggle-details summary {
+      cursor: pointer;
+      padding: 6px 0;
+      user-select: none;
+    }
   </style>
 </head>
 <body>
@@ -187,8 +244,22 @@
   </header>
 
   <main>
+    <section id="paste-section" class="paste-section" style="display: none;">
+      <p class="paste-hint">URLリストを貼り付けると、この端末内だけでタップ可能な一覧を作成します（外部送信なし）。</p>
+      <textarea id="paste-input" placeholder="Safariのタブ一覧で「リンクをコピー」し、ここに貼り付け&#10;https://example.com/..."></textarea>
+      <div class="paste-actions">
+        <button id="build-list-btn" class="btn" type="button">一覧を作成</button>
+        <button id="clear-paste-btn" class="btn btn-secondary" type="button">クリア</button>
+        <span id="paste-status" class="paste-status"></span>
+      </div>
+    </section>
+
     <ul id="tab-list" class="tab-list"></ul>
     <div id="empty-state" class="empty-state" style="display: none;">タブが見つかりません</div>
+
+    <details id="paste-toggle-details" class="paste-toggle-details" style="display: none;">
+      <summary>＋ URLリストを貼り付けて一覧を作成</summary>
+    </details>
   </main>
 
   <script>
@@ -267,41 +338,31 @@
       return { idx, total, items };
     }
 
-    async function init() {
-      // 1. Check DecompressionStream support
-      if (typeof DecompressionStream === 'undefined') {
-        showError(
-          'ブラウザ非対応',
-          'お使いのブラウザは DecompressionStream に未対応です（iOS 16.4 以降が必要です）。'
-        );
-        return;
+    let currentValidItems = [];
+
+    function extractValidUrls(text) {
+      const tokens = String(text || '').split(/\s+/);
+      const seen = new Set();
+      const result = [];
+      for (const raw of tokens) {
+        const token = raw.trim();
+        if (!token) continue;
+        try {
+          const parsed = new URL(token);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+          const href = parsed.href;
+          if (!seen.has(href)) {
+            seen.add(href);
+            result.push(['', href]);
+          }
+        } catch (e) {
+          // Ignore non-URL tokens
+        }
       }
+      return result;
+    }
 
-      // 2. Check location.hash
-      const hash = location.hash;
-      if (!hash || hash.length <= 1) {
-        showError(
-          'データなし',
-          'URLハッシュ（#以降のデータ）が見つかりません。QRコードからアクセスしてください。'
-        );
-        return;
-      }
-
-      // 3. Decode fragment
-      let decoded;
-      try {
-        decoded = await decodeFragment(hash);
-      } catch (e) {
-        showError(
-          '復号エラー',
-          'データの復号に失敗しました。QRコードが途切れているか、データ形式が不正です。(' + e.message + ')'
-        );
-        return;
-      }
-
-      const { idx, total, items } = decoded;
-
-      // 4. Render UI
+    function renderTabList(validItems, idx, total) {
       const headerElem = document.getElementById('viewer-header');
       const badgeElem = document.getElementById('chunk-badge');
       const countElem = document.getElementById('tab-count');
@@ -309,45 +370,25 @@
       const emptyElem = document.getElementById('empty-state');
       const copyBtn = document.getElementById('copy-all-btn');
 
+      currentValidItems = validItems.slice();
+      listElem.textContent = '';
       headerElem.style.display = 'block';
 
       if (total > 1) {
         badgeElem.textContent = idx + ' / ' + total;
         badgeElem.style.display = 'inline-block';
-      }
-
-      // Filter valid http/https items
-      const validItems = [];
-      for (const item of items) {
-        if (!Array.isArray(item) || item.length < 2) continue;
-        const title = item[0] || '';
-        const url = item[1] || '';
-        if (url.startsWith('http://') || url.startsWith('https://')) {
-          validItems.push([title, url]);
-        }
+      } else {
+        badgeElem.style.display = 'none';
       }
 
       countElem.textContent = validItems.length + ' 件のタブ';
+      copyBtn.style.display = validItems.length > 0 ? 'inline-flex' : 'none';
 
       if (validItems.length === 0) {
         emptyElem.style.display = 'block';
         return;
       }
-
-      // Copy All URLs button
-      copyBtn.addEventListener('click', async function() {
-        const textToCopy = validItems.map(function(it) { return it[1]; }).join('\n');
-        try {
-          await navigator.clipboard.writeText(textToCopy);
-          const origText = copyBtn.textContent;
-          copyBtn.textContent = 'コピー完了!';
-          setTimeout(function() {
-            copyBtn.textContent = origText;
-          }, 1500);
-        } catch (err) {
-          // Fallback or ignore
-        }
-      });
+      emptyElem.style.display = 'none';
 
       // Render tab list using textContent ONLY (no innerHTML)
       for (const item of validItems) {
@@ -390,6 +431,109 @@
         li.appendChild(a);
         listElem.appendChild(li);
       }
+    }
+
+    function setupPasteControls() {
+      const pasteSection = document.getElementById('paste-section');
+      const pasteDetails = document.getElementById('paste-toggle-details');
+      const pasteInput = document.getElementById('paste-input');
+      const buildListBtn = document.getElementById('build-list-btn');
+      const clearPasteBtn = document.getElementById('clear-paste-btn');
+      const pasteStatus = document.getElementById('paste-status');
+      const errBox = document.getElementById('error-container');
+
+      buildListBtn.addEventListener('click', function() {
+        const items = extractValidUrls(pasteInput.value);
+        if (items.length === 0) {
+          pasteStatus.textContent = '有効な http/https URL がありません';
+          return;
+        }
+        pasteStatus.textContent = '';
+        errBox.style.display = 'none';
+        renderTabList(items, 1, 1);
+      });
+
+      clearPasteBtn.addEventListener('click', function() {
+        pasteInput.value = '';
+        pasteStatus.textContent = '';
+      });
+
+      return { pasteSection, pasteDetails };
+    }
+
+    async function init() {
+      const copyBtn = document.getElementById('copy-all-btn');
+      copyBtn.addEventListener('click', async function() {
+        const textToCopy = currentValidItems.map(function(it) { return it[1]; }).join('\n');
+        if (!textToCopy) return;
+        try {
+          await navigator.clipboard.writeText(textToCopy);
+          const origText = copyBtn.textContent;
+          copyBtn.textContent = 'コピー完了!';
+          setTimeout(function() {
+            copyBtn.textContent = origText;
+          }, 1500);
+        } catch (err) {
+          // Fallback or ignore
+        }
+      });
+
+      const { pasteSection, pasteDetails } = setupPasteControls();
+
+      // 1. Check location.hash
+      const hash = location.hash;
+      if (!hash || hash.length <= 1) {
+        const headerElem = document.getElementById('viewer-header');
+        const countElem = document.getElementById('tab-count');
+        headerElem.style.display = 'block';
+        countElem.textContent = 'URLリスト貼り付けモード';
+        copyBtn.style.display = 'none';
+        pasteSection.style.display = 'block';
+        return;
+      }
+
+      // 2. Check DecompressionStream support (only required for hash mode)
+      if (typeof DecompressionStream === 'undefined') {
+        showError(
+          'ブラウザ非対応',
+          'お使いのブラウザは DecompressionStream に未対応です（iOS 16.4 以降が必要です）。'
+        );
+        pasteSection.style.display = 'block';
+        return;
+      }
+
+      // 3. Decode fragment
+      let decoded;
+      try {
+        decoded = await decodeFragment(hash);
+      } catch (e) {
+        showError(
+          '復号エラー',
+          'データの復号に失敗しました。QRコードが途切れているか、データ形式が不正です。(' + e.message + ')'
+        );
+        pasteSection.style.display = 'block';
+        return;
+      }
+
+      const { idx, total, items } = decoded;
+
+      // 4. Filter valid http/https items and render UI
+      const validItems = [];
+      for (const item of items) {
+        if (!Array.isArray(item) || item.length < 2) continue;
+        const title = item[0] || '';
+        const url = item[1] || '';
+        if (url.startsWith('http://') || url.startsWith('https://')) {
+          validItems.push([title, url]);
+        }
+      }
+
+      renderTabList(validItems, idx, total);
+
+      // Keep paste panel collapsed below QR-loaded items
+      pasteDetails.appendChild(pasteSection);
+      pasteSection.style.display = 'block';
+      pasteDetails.style.display = 'block';
     }
 
     window.addEventListener('DOMContentLoaded', init);
